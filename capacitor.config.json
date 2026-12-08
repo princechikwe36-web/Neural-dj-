@@ -1,5 +1,6 @@
 {
   "appId": "com.neuraldj.app",
   "appName": "Neural DJ",
-  "webDir": "www"
+  "webDir": "www",
+  "backgroundColor": "#7c3aed"
 }
