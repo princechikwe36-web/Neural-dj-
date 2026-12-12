@@ -265,7 +265,8 @@ let recOn=false,recMedia=null,recChunks=[],recWav=null;
 function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()}
 function wavBlob(chunks,sr){let n=0;chunks.forEach(c=>n+=c[0].length);const buf=new ArrayBuffer(44+n*4),v=new DataView(buf),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,sr,true);v.setUint32(28,sr*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*4,true);let o=44;for(const c of chunks){for(let i=0;i<c[0].length;i++){for(let ch=0;ch<2;ch++){const x=Math.max(-1,Math.min(1,c[ch][i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2}}}return new Blob([buf],{type:'audio/wav'})}
 function autoGainFor(b){const ch=b.numberOfChannels,n=b.length,st=Math.max(1,Math.floor(n/600000));let t=0,c=0,pk=0;for(let k=0;k<ch;k++){const d=b.getChannelData(k);for(let i=0;i<n;i+=st){const v=d[i];t+=v*v;c++;const m=v<0?-v:v;if(m>pk)pk=m}}const db=20*Math.log10(Math.sqrt(t/Math.max(1,c))||1e-4);let g=Math.pow(10,(-14-db)/20);if(pk>0)g=Math.min(g,1.4/pk);return Math.max(.25,Math.min(3,g))}
-const kLat=k=>(k.klOn&&k.kl&&!k.klB)?.03*k.rate:0; // key lock adds ~30ms; sync counts it so both decks stay on the same beat
+const klW=()=>Math.round(AC.sampleRate*.03)&~1,kly=()=>Math.ceil(1.5*klW())+Math.round(AC.sampleRate*.004)+8;
+const kLat=k=>{if(!(k.klOn&&k.kl&&k.klW))return 0;if(k.klB)return kly()/AC.sampleRate*k.rate;let r=k.bm/k.rate;r=r<.4?.4:r>1.5?1.5:r;return(klW()/2+kly()-klW()*r/2)/AC.sampleRate*k.rate}; // key lock delay, counted by sync
 function resetDeckEq(i){M.k[i]=[M.k[i][0],.5,.5,.5];M.kill[i]=[0,0,0];M.flt[i]=0;applyMix();$$('[data-eq]').forEach(r=>{const[ii,j]=r.dataset.eq.split('-').map(Number);r.value=M.k[ii][j+1];updateFaderGuide(r)});$$('[data-fl]').forEach(r=>{r.value=M.flt[+r.dataset.fl];updateFaderGuide(r)});$$('.kl').forEach(b=>{if(b.dataset.i!==undefined)b.classList.toggle('on',!!M.kill[+b.dataset.i][+b.dataset.j])})}
 function resetDeckStems(i){const d=decks[i];d.sOn=[1,1,1];d.sVol=[1,1,1];d.mixStems();$$('[data-sv]').forEach(a=>{const[ii]=a.dataset.sv.split('|').map(Number);if(ii===i){a.value=1;updateFaderGuide(a)}});$$('[data-sm]').forEach(b=>{const[ii]=b.dataset.sm.split('|').map(Number);if(ii===i)b.classList.remove('on')})}
 function toggleRec(){
@@ -274,7 +275,7 @@ function toggleRec(){
  recChunks=[];window.__recT0=Date.now();try{
   if(S.recFmt==='wav'){const sp=AC.createScriptProcessor(4096,2,2),ch=[];sp.onaudioprocess=e=>{ch.push([new Float32Array(e.inputBuffer.getChannelData(0)),new Float32Array(e.inputBuffer.getChannelData(1))])};master.connect(sp);sp.connect(AC.destination);recWav={sp,ch};recOn=true;return}
   const mime=(S.recFmt==='mp4'&&MediaRecorder.isTypeSupported('audio/mp4'))?'audio/mp4':'audio/webm',ext=mime==='audio/mp4'?'m4a':'webm';
-  recMedia=MediaRecorder.isTypeSupported(mime)?new MediaRecorder(recDest.stream,{mimeType:mime,audioBitsPerSecond:192000}):new MediaRecorder(recDest.stream);
+  recMedia=MediaRecorder.isTypeSupported(mime)?new MediaRecorder(recDest.stream,{mimeType:mime,audioBitsPerSecond:256000}):new MediaRecorder(recDest.stream);
   recMedia.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data)};
   recMedia.onstop=()=>{(window.djMixSave||saveBlob)(new Blob(recChunks,{type:mime}),'dj-recording-'+Date.now()+'.'+ext);recMedia=null};
   recMedia.start(200);recOn=true;
@@ -293,7 +294,7 @@ class Deck{
   this.lo=AC.createBiquadFilter();this.lo.type='lowshelf';this.lo.frequency.value=200;this.hp=AC.createBiquadFilter();this.hp.type='highpass';this.hp.frequency.value=20;this.hp.Q.value=.7;this.lp=AC.createBiquadFilter();this.lp.type='lowpass';this.lp.frequency.value=20000;this.lp.Q.value=.9;
   this.ch=AC.createGain();this.xg=AC.createGain();
   this.trim.channelCount=2;this.trim.channelCountMode='explicit';this.trim.channelInterpretation='speakers';
-  this.kd=AC.createGain();this.kg=AC.createGain();this.kg.gain.value=0;this.trim.connect(this.kd);this.kd.connect(this.hi);this.kg.connect(this.hi);this.sgO=AC.createGain();this.sgD=AC.createGain();this.sgV=AC.createGain();this.sgD.gain.value=0;this.sgV.gain.value=0;[this.sgO,this.sgD,this.sgV].forEach(g=>g.connect(this.trim));this.hi.connect(this.mid);this.mid.connect(this.lo);this.lo.connect(this.hp);this.hp.connect(this.lp);this.lp.connect(this.ch);this.tg=AC.createGain();this.ch.connect(this.tg);this.tg.connect(this.xg);{const lf=AC.createOscillator();lf.type='square';lf.frequency.value=8;this.tgd=AC.createGain();this.tgd.gain.value=0;lf.connect(this.tgd);this.tgd.connect(this.tg.gain);lf.start()}this.an=AC.createAnalyser();this.an.fftSize=256;this.ch.connect(this.an);this.xg.connect(master);this.sE=AC.createGain();this.sE.gain.value=0;this.xg.connect(this.sE);this.sE.connect(echoIn);this.sR=AC.createGain();this.sR.gain.value=0;this.xg.connect(this.sR);this.sR.connect(revIn);this.sF=AC.createGain();this.sF.gain.value=0;this.xg.connect(this.sF);this.sF.connect(flIn);this.bpm=0;this.first=0;this.pk=null;this.ov=null;this.tip=null;
+  this.kd=AC.createGain();this.kg=AC.createGain();this.kg.gain.value=0;this.kdl=AC.createDelay(0.5);this.kdl.delayTime.value=0;this.trim.connect(this.kdl);this.kdl.connect(this.kd);this.kd.connect(this.hi);this.kg.connect(this.hi);this.sgO=AC.createGain();this.sgD=AC.createGain();this.sgV=AC.createGain();this.sgH=AC.createGain();this.sgH.gain.value=0;this.sgD.gain.value=0;this.sgV.gain.value=0;[this.sgO,this.sgD,this.sgV,this.sgH].forEach(g=>g.connect(this.trim));this.hi.connect(this.mid);this.mid.connect(this.lo);this.lo.connect(this.hp);this.hp.connect(this.lp);this.lp.connect(this.ch);this.tg=AC.createGain();this.ch.connect(this.tg);this.tg.connect(this.xg);{const lf=AC.createOscillator();lf.type='square';lf.frequency.value=8;this.tgd=AC.createGain();this.tgd.gain.value=0;lf.connect(this.tgd);this.tgd.connect(this.tg.gain);lf.start()}this.an=AC.createAnalyser();this.an.fftSize=256;this.ch.connect(this.an);this.xg.connect(master);this.sE=AC.createGain();this.sE.gain.value=0;this.xg.connect(this.sE);this.sE.connect(echoIn);this.sR=AC.createGain();this.sR.gain.value=0;this.xg.connect(this.sR);this.sR.connect(revIn);this.sF=AC.createGain();this.sF.gain.value=0;this.xg.connect(this.sF);this.sF.connect(flIn);this.bpm=0;this.first=0;this.pk=null;this.ov=null;this.tip=null;
     const mainH=`<div class="dc"><div class="info"><img class="art empty" alt=""><label class="name ld"><span class="nm">Tap to load</span></label><span class="t">0:00 / 0:00</span></div>
   <canvas class="wv"></canvas>
   <canvas class="tt"></canvas>
@@ -309,11 +310,11 @@ class Deck{
   this.bind();
  }
  async load(f){
-  if(!f)return;if(S.protect&&this.playing){toastS('Deck '+(this.i?'B':'A')+' is playing - protected');return}AC.resume();this.stop();this.nameEl.textContent='Loading…';this.cover=null;if(this.artEl){this.artEl.removeAttribute('src');this.artEl.classList.add('empty')}
+  if(!f)return;this.pitch=0;this.bend=1;this.syncOn=false;this.syncF=1;if(S.protect&&this.playing){toastS('Deck '+(this.i?'B':'A')+' is playing - protected');return}AC.resume();this.stop();this.nameEl.textContent='Loading…';this.cover=null;if(this.artEl){this.artEl.removeAttribute('src');this.artEl.classList.add('empty')}
   try{
    const ab=await f.arrayBuffer();
    this.buf=f.__buf||await AC.decodeAudioData(ab.slice(0));
-   this.pos=0;this.cuePt=0;this.sD=null;this.sV=null;this.ovB=this.ovBeat=this.ovH=this.ovV=null;this.looping=false;this.hotCues=[null,null,null,null,null,null,null,null];this.mixStems();
+   this.pos=0;this.sk=f.__sk||null;this.cuePt=0;this.sD=null;this.sV=null;this.sH=null;this.ovB=this.ovBeat=this.ovH=this.ovV=null;this.looping=false;this.hotCues=[null,null,null,null,null,null,null,null];this.mixStems();
    $$('[data-an="'+this.i+'"]').forEach(x=>x.textContent='ANALYSE TRACK');this.prep();this.agv=autoGainFor(this.buf);if(S.resetEq)resetDeckEq(this.i);if(S.resetStem)resetDeckStems(this.i);applyMix();
    const title=f.name.replace(/\.[^.]+$/,'');this.nameEl.textContent=title;
    let img=await extractCover(f);
@@ -356,7 +357,7 @@ class Deck{
   const T=this.sD?AC.currentTime+.02:0;this.t0=T||AC.currentTime;
   const mk=(b,dst)=>{const s=AC.createBufferSource();s.buffer=b;s.playbackRate.value=this.rate;if(this.looping){s.loop=true;s.loopStart=this.lp0;s.loopEnd=this.lp1}s.connect(dst);s.start(T,this.pos);return s};
   const a=mk(this.buf,this.sgO);this.srcs=[a];
-  if(this.sD){this.srcs.push(mk(this.sD,this.sgD),mk(this.sV,this.sgV))}
+  if(this.sD){this.srcs.push(mk(this.sD,this.sgD),mk(this.sV,this.sgV));if(this.sH)this.srcs.push(mk(this.sH,this.sgH))}
   a.onended=()=>{if(this.srcs[0]===a&&this.playing){this.playing=false;this.pos=0;if(this.onEnd)this.onEnd()}};
   this.playing=true;
  }
@@ -392,6 +393,7 @@ class Deck{
  }
  klRoute(){if(!this.klOn||!this.kl)return;const by=!!this.scr||this.bm<.999||Math.abs(this.bm/this.rate-1)<.0005;if(by===this.klB)return;this.klB=by;const t=AC.currentTime;this.kg.gain.setTargetAtTime(by?0:1,t,.008);this.kd.gain.setTargetAtTime(by?1:0,t,.008)}
  setKey(on){
+  try{this.kdl.delayTime.value=(on&&this.klW)?kly()/AC.sampleRate:0}catch(e){}
   this.klOn=on;
   if(this.klW){this.klB=null;if(on)this.klRoute();else{this.kg.gain.value=0;this.kd.gain.value=1}return}
   if(on&&!this.kl){
@@ -420,9 +422,10 @@ class Deck{
   else{const p=this.now(),a=(this.bpm&&S.loopQ!==false)?Math.max(0,this.first+Math.round((p-this.first)/spb)*spb):p;this.setLoop(a,a+b*spb);this.lbeats=b}
   const opts=[.25,.5,1,2,4,8,16,32];this._lidx=opts.indexOf(+b);if(this._lidx<0)this._lidx=3}
  mixStems(){
-  if(!this.sD){this.sgO.gain.value=1;this.sgD.gain.value=0;this.sgV.gain.value=0;return}
+  if(!this.sD){this.sgO.gain.value=1;this.sgD.gain.value=0;this.sgV.gain.value=0;this.sgH.gain.value=0;return}
   const v=this.sOn[0]?this.sVol[0]:0,d=this.sOn[1]?this.sVol[1]:0,h=this.sOn[2]?this.sVol[2]:0;
-  this.sgO.gain.value=h;this.sgD.gain.value=d-h;this.sgV.gain.value=v-h}
+  if(this.sH){this.sgO.gain.value=1;this.sgD.gain.value=d-1;this.sgV.gain.value=v-1;this.sgH.gain.value=h-1;return} // AI stems: song minus each removed stem, so every stem works on its own
+  this.sgH.gain.value=0;this.sgO.gain.value=h;this.sgD.gain.value=d-h;this.sgV.gain.value=v-h}
  buildBandOv(){
   if(!this.buf){this.ovB=this.ovBeat=this.ovH=this.ovV=null;return}
   const b=this.buf,sr=b.sampleRate,L=b.getChannelData(0),R=b.numberOfChannels>1?b.getChannelData(1):L,N=L.length,B=600;
@@ -451,16 +454,20 @@ class Deck{
     for(let i=a;i<e;i+=8){const v=Math.abs(arr[i]);if(v>m)m=v}o[k]=m;if(m>mx)mx=m}
    for(let k=0;k<B;k++)o[k]/=mx;return o};
   const d=this.sD.getChannelData(0),v=this.sV.getChannelData(0),src=this.buf.getChannelData(0);
-  const harm=new Float32Array(src.length);for(let i=0;i<src.length;i++)harm[i]=src[i]-d[i]-v[i];
+  let harm;if(this.sH)harm=this.sH.getChannelData(0);else{harm=new Float32Array(src.length);for(let i=0;i<src.length;i++)harm[i]=src[i]-(d[i]||0)-(v[i]||0)}
   this.ovD=mk(d);this.ovV=mk(v);this.ovH=mk(harm);
  }
  async analyzeStems(){
   const b=this.buf,i=this.i,tx=t=>$$('[data-an="'+i+'"]').forEach(x=>x.textContent=t);
   if(!b||this.sBusy)return;if(b.duration>360){tx('TRACK TOO LONG (6 MIN MAX)');return}
   this.sBusy=true;const w=this.playing;
-  try{const r=await computeStems(b,f=>tx('ANALYSING '+Math.round(f*100)+'%')),mono=a=>{const o=AC.createBuffer(1,a.length,b.sampleRate);o.copyToChannel(a,0);return o};
-   this.sD=mono(r.d);this.sV=mono(r.v);this.mixStems();this.buildStemOv();if(this.playing){this.stop();this.start()}tx('STEMS READY ✓')}
-  catch(e){this.sD=null;this.sV=null;tx('ANALYSE FAILED')}
+  try{let nat=null;
+   if(window.AndroidBridge&&typeof AndroidBridge.stemBegin==='function'){try{nat=await nativeStems(b,this.sk?('s'+this.sk+'_'+Math.round(b.duration*1000)):('tmp'+i),f=>tx('AI SPLIT '+Math.round(f*100)+'%'))}catch(e){nat=null}}
+   if(nat){this.sD=nat.d;this.sV=nat.v;this.sH=nat.h}
+   else{const r=await computeStems(b,f=>tx('ANALYSING '+Math.round(f*100)+'%')),mono=a=>{const o=AC.createBuffer(1,a.length,b.sampleRate);o.copyToChannel(a,0);return o};
+    this.sD=mono(r.d);this.sV=mono(r.v);this.sH=null}
+   this.mixStems();this.buildStemOv();if(this.playing){this.stop();this.start()}tx('STEMS READY ✓')}
+  catch(e){this.sD=null;this.sV=null;this.sH=null;tx('ANALYSE FAILED')}
   this.sBusy=false}
  brakeStep(){const rp=this.sRamp;if(rp){const p=Math.min(1,(performance.now()-rp.t0)/rp.dur);if(rp.dn){this.bm=Math.max(.02,1-p);this.upd();if(p>=1){this.sRamp=null;this.stop();this.bm=1;this.upd()}}else{this.bm=Math.max(.04,p);this.upd();if(p>=1){this.sRamp=null;this.bm=1;this.upd()}}return}const t=this.braking?.02:1,c=this.bm;if(c!==t){this.bm=this.braking?Math.max(t,c-.06):Math.min(1,c+.08);this.upd()}}
  nudge(dt){if(!this.buf)return;const w=this.playing;if(w)this.stop();this.pos=Math.max(0,Math.min(this.buf.duration-.01,this.pos+dt));if(w)this.start()}
@@ -468,16 +475,17 @@ class Deck{
  setRange(r){this.range=r;this.upd();if(typeof refreshPitch==='function')refreshPitch()}
  sync(o,st=true){
   if(!this.bpm||!o.bpm)return;
-  const need=o.bpm*(o.rate/(o.bend||1))/this.bpm,dv=Math.abs(need/this.base-1);
-  for(const r of [.06,.08,.1,.16,.25,.5,1]){if(dv<=r){if(this.range!==r)this.setRange(r);break}}
+  let need=o.bpm*(o.rate/(o.bend||1))/this.bpm,f=1;{const dd=g=>Math.abs(need*g/this.base-1);for(const g of [.5,2])if(dd(g)<dd(f)-.001)f=g;need*=f;this.syncF=f} // half/double-time: 70 BPM locks to 140 BPM
+  const dv=Math.abs(need/this.base-1);
+  
   this.pitch=Math.max(-1,Math.min(1,(need/this.base-1)/this.range));this.bend=1;this.upd();this.syncOn=true;this.syncMaster=o;this.syncAt=performance.now();
   const I=S.syncInt===4?4:1;
   if(S.syncMode==='bpm'){if(!this.playing&&o.playing&&this.buf&&st)this.start();return}
   if(this.playing&&o.playing){
-   const po=(((o.now()-kLat(o)-o.first)/(60/o.bpm*I))%1+1)%1,ps=(((this.now()-kLat(this)-this.first)/(60/this.bpm*I))%1+1)%1;
+   const po=(((o.now()-kLat(o)-o.first)/(60/o.bpm*I/f))%1+1)%1,ps=(((this.now()-kLat(this)-this.first)/(60/this.bpm*I))%1+1)%1;
    let dp=po-ps;if(dp>.5)dp-=1;if(dp<-.5)dp+=1;this.nudge(dp*60/this.bpm*I);
   }else if(!this.playing&&o.playing&&this.buf){
-   const spo=60/o.bpm*I,sps=60/this.bpm*I,lat=this.sD?.02:0,po=((((o.now()+lat*o.rate-o.first)/spo)%1)+1)%1,p0=this.pos,k0=Math.floor((p0-this.first)/sps);
+   const spo=60/o.bpm*I/f,sps=60/this.bpm*I,lat=this.sD?.02:0,po=((((o.now()+lat*o.rate-o.first)/spo)%1)+1)%1,p0=this.pos,k0=Math.floor((p0-this.first)/sps);
    let best=null;for(let k=k0-1;k<=k0+2;k++){const c=this.first+(k+po)*sps;if(c<0||c>=this.buf.duration-1)continue;if(best===null||Math.abs(c-p0)<Math.abs(best-p0))best=c}
    if(best!==null)this.pos=best;
    if(st)this.start();
@@ -639,6 +647,27 @@ function biqRun(x,type,f,sr){const w=2*Math.PI*f/sr,c=Math.cos(w),al=Math.sin(w)
  if(type==='hp'){b0=(1+c)/2;b1=-(1+c);b2=b0}else{b0=(1-c)/2;b1=1-c;b2=b0}
  b0/=a0;b1/=a0;b2/=a0;const a1=-2*c/a0,a2=(1-al)/a0;let x1=0,x2=0,y1=0,y2=0;
  for(let i=0;i<x.length;i++){const xi=x[i],y=b0*xi+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=xi;y2=y1;y1=y;x[i]=y}}
+// ---- real AI stems (Spleeter model running on the phone, see StemEngine.java) ----
+async function nativeStems(b,key,prog){
+ const AB=window.AndroidBridge;
+ if(!(AB&&typeof AB.stemBegin==='function'))throw 0;
+ if(!AB.stemHas(key)){
+  prog(.01);let src=b;
+  if(b.sampleRate!==44100){const oc=new OfflineAudioContext(2,Math.ceil(b.duration*44100),44100),sn=oc.createBufferSource();sn.buffer=b;sn.connect(oc.destination);sn.start();src=await oc.startRendering()}
+  const n=src.length,L=src.getChannelData(0),R=src.numberOfChannels>1?src.getChannelData(1):L,q=v=>v<-1?-32768:v>1?32767:(v*32767)|0;
+  if(!AB.stemBegin(n))throw 1;
+  const CH=131072;
+  for(let o=0;o<n;o+=CH){const m=Math.min(CH,n-o),u=new Int16Array(m*2);
+   for(let i=0;i<m;i++){u[2*i]=q(L[o+i]);u[2*i+1]=q(R[o+i])}
+   const b64=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result.slice(fr.result.indexOf(',')+1));fr.readAsDataURL(new Blob([u.buffer]))});
+   if(!AB.stemPcm(b64))throw 2;prog(.01+.04*o/n)}
+  if(!AB.stemStart(key))throw 3;
+  for(;;){await new Promise(r=>setTimeout(r,500));const p=+AB.stemProgress();if(p<0)throw 4;if(p>=1000)break;prog(.05+.9*Math.min(1,p/1000))}
+ }
+ const get=async nm=>{const r=await fetch('/stems/'+encodeURIComponent(key)+'/'+nm+'.wav');if(!r.ok)throw 5;return AC.decodeAudioData(await r.arrayBuffer())};
+ const v=await get('vocals'),d=await get('drums');
+ return{v,d};
+}
 async function computeStems(b,prog){
  const N=2048,Hh=1024,K=3,L=b.getChannelData(0),R=b.numberOfChannels>1?b.getChannelData(1):L,len=b.length,sr=b.sampleRate,F=fftInit(N),M2=N/2+1;
  const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=Math.sin(Math.PI*(i+.5)/N);
@@ -729,7 +758,10 @@ function xfade(){
  else{a=Math.cos(x*Math.PI/2);b=Math.sin(x*Math.PI/2)}
  decks[0].xg.gain.value=a;decks[1].xg.gain.value=b;xfAuto(a,b);
 }
-let fadeAnim=null,fadeBeatOptions=[1,2,4,8,16,32],fadeBeatIndex=2;function showFadeBeats(){const el=$('#fadebeats');if(el)el.textContent=fadeBeatOptions[fadeBeatIndex]+' BEATS'}function startAutoFade(){if(fadeAnim){cancelAnimationFrame(fadeAnim);fadeAnim=null}const beats=fadeBeatOptions[fadeBeatIndex],bpm=decks.find(d=>d.playing&&d.bpm)?.bpm||decks.find(d=>d.bpm)?.bpm||120,dur=beats*60/bpm*1000,from=M.x,to=M.x<.5?1:0,t0=performance.now();const btn=$('#autofade');if(btn){btn.textContent='STOP';btn.classList.add('on')}const tick=now=>{const p=Math.min(1,(now-t0)/dur);M.x=from+(to-from)*p;xfade();if(p<1)fadeAnim=requestAnimationFrame(tick);else{fadeAnim=null;if(btn){btn.textContent='START';btn.classList.remove('on')}}};fadeAnim=requestAnimationFrame(tick)}
+let fadeAnim=null,fadeBeatOptions=[1,2,4,8,16,32],fadeBeatIndex=2;function showFadeBeats(){const el=$('#fadebeats');if(el)el.textContent=fadeBeatOptions[fadeBeatIndex]+' BEATS'}function startAutoFade(){if(fadeAnim){cancelAnimationFrame(fadeAnim);fadeAnim=null}const beats=fadeBeatOptions[fadeBeatIndex],bpm=decks.find(d=>d.playing&&d.bpm)?.bpm||decks.find(d=>d.bpm)?.bpm||120,dur=beats*60/bpm*1000,from=M.x,to=M.x<.5?1:0,t0=performance.now();const btn=$('#autofade');if(btn){btn.textContent='STOP';btn.classList.add('on')}
+ let tb=null;{const out=decks[1-to],inn=decks[to];if(S.tempoBlend!==false&&out&&inn&&out.playing&&out.bpm&&inn.bpm&&inn.buf){try{if(out.syncMaster===inn)out.syncOn=false;out.bend=1;if(!inn.syncOn||inn.syncMaster!==out)inn.sync(out);tb={out,T0:out.bpm*out.rate/(out.bend||1),T1:inn.bpm*inn.base}}catch(e){tb=null}}} // tempo blend: the outgoing song glides to the incoming song's own tempo, so the new song stays at pitch 0
+ const tick=now=>{const p=Math.min(1,(now-t0)/dur);M.x=from+(to-from)*p;xfade();
+ if(tb){const e=p*p*(3-2*p),T=tb.T0+(tb.T1-tb.T0)*e,o=tb.out;o.pitch=Math.max(-1,Math.min(1,(T/(o.bpm*o.base)-1)/o.range));o.upd()};if(p<1)fadeAnim=requestAnimationFrame(tick);else{fadeAnim=null;if(btn){btn.textContent='START';btn.classList.remove('on')}}};fadeAnim=requestAnimationFrame(tick)}
 
 const RESQ={low:[.7,.9],medium:[3,3.5],hi:[8,9]};
 function eqDb(v,j){const t=S.eqType;if(t==='isolator')return v<=.03?-60:v<.5?(v-.5)*2*40:(v-.5)*2*6;if(t==='highs'&&j===0)return v<.5?(v-.5)*2*40:(v-.5)*2*18;return v<.5?(v-.5)*2*24:(v-.5)*2*12}
@@ -1081,16 +1113,18 @@ setInterval(()=>{
   if(!d.buf||!o.buf||!d.playing||!o.playing||d.scr||o.scr||d.sRamp||o.sRamp||d.bm<.999||!d.bpm||!o.bpm||!Number.isFinite(d.first)||!Number.isFinite(o.first)){if(d.bend&&d.bend!==1){d.bend=1;d.upd()}return}
   if(o.syncOn&&o.syncMaster===d&&(o.syncAt||0)>(d.syncAt||0))return; // the deck that pressed SYNC last is the follower
   // 1) follow the master's tempo (its pitch fader may move)
-  const mr=o.rate/(o.bend||1),need=o.bpm*mr/d.bpm,cur=d.base*(1+d.pitch*d.range);
+  const mr=o.rate/(o.bend||1),need0=o.bpm*mr/d.bpm,cur=d.base*(1+d.pitch*d.range);
+  let f=d.syncF||1;{const dist=g=>Math.abs(need0*g/d.base-1);let bf=f;for(const g of [1,.5,2])if(dist(g)<dist(bf)-.02)bf=g;d.syncF=f=bf}
+  const need=need0*f;
   if(Math.abs(need/cur-1)>.0004){
-   const dv=Math.abs(need/d.base-1);for(const r of [.06,.08,.1,.16,.25,.5,1]){if(dv<=r){if(d.range!==r)d.setRange(r);break}}
+   const dv=Math.abs(need/d.base-1);
    d.pitch=Math.max(-1,Math.min(1,(need/d.base-1)/d.range));d.upd();
   }
   if(S.syncMode==='bpm')return;
   // 2) beat phase: error in seconds of real time (+ = this deck is behind the master)
-  const I=S.syncInt===4?4:1,ph=k=>(((k.now()-kLat(k)-k.first)/(60/k.bpm*I))%1+1)%1;
-  let dp=ph(o)-ph(d);if(dp>.5)dp-=1;if(dp<-.5)dp+=1;
-  const e=dp*60/(o.bpm*mr)*I;
+  const I=S.syncInt===4?4:1,ph=(k,m)=>(((k.now()-kLat(k)-k.first)/(60/k.bpm*I/m))%1+1)%1;
+  let dp=ph(o,f)-ph(d,1);if(dp>.5)dp-=1;if(dp<-.5)dp+=1;
+  const e=dp*60/(o.bpm*mr)*I/f;
   if(Math.abs(e)>.09){d.nudge(dp*60/d.bpm*I);d.bend=1;d.upd();return} // far off: jump onto the beat once
   const cap=Math.abs(e)>.03?.04:.02,want=Math.abs(e)<.0006?0:Math.max(-cap,Math.min(cap,e*3));
   const cb=d.bend||1,nb=cb+((1+want)-cb)*.65;
@@ -1345,7 +1379,7 @@ async function loadSong(s,di,fromPl){
   if(s.d>MAXMIN*60000){toast('"'+s.t+'" is longer than '+MAXMIN+' min — too big for the phone memory');return false}
   let f=null;if(d.pre&&d.pre.key===s.k){f=d.pre.file;d.pre=null}
   d.nameEl.textContent='Loading…';
-  try{if(!f)f=await getFile(s);f.__lb=1}catch(e){toast('Cannot open "'+s.t+'"');d.nameEl.textContent='Tap to load';return false}
+  try{if(!f)f=await getFile(s);f.__lb=1;f.__sk=s.k}catch(e){toast('Cannot open "'+s.t+'"');d.nameEl.textContent='Tap to load';return false}
   await d.load(f);return !!d.buf;
 }
 const plKeys=n=>n==='*'?songs.map(s=>s.k):(pls[n]||[]).filter(k=>byKey.has(k));
@@ -1617,7 +1651,30 @@ window.refreshSettingsUI=refresh;
 /* ---------- key lock on the audio thread (AudioWorklet) so turning it on never lags ---------- */
 (async()=>{try{
  if(!AC.audioWorklet)return;
- const code="class KL extends AudioWorkletProcessor{static get parameterDescriptors(){return[{name:'rho',defaultValue:1,minValue:0.1,maxValue:6,automationRate:'k-rate'}]}constructor(){super();this.W=Math.floor(sampleRate*0.06);this.N=this.W*4;this.R=[new Float32Array(this.N),new Float32Array(this.N)];this.w=0;this.ph=0}process(inputs,outputs,params){const out=outputs[0],inp=inputs[0],len=out[0].length,rho=params.rho[0],W=this.W,N=this.N,R=this.R,dph=(1-rho)/W,a0=inp&&inp[0],a1=inp&&(inp[1]||inp[0]);let w=this.w,ph=this.ph;for(let n=0;n<len;n++){R[0][w]=a0?a0[n]:0;R[1][w]=a1?a1[n]:0;let o0=0,o1=0;for(let t=0;t<2;t++){let q=ph+t*0.5;q-=Math.floor(q);const g=0.5-0.5*Math.cos(6.283185307179586*q),pos=w-q*W,i0=Math.floor(pos),fr=pos-i0,a=((i0%N)+N)%N,b=(a+1)%N;o0+=g*(R[0][a]*(1-fr)+R[0][b]*fr);o1+=g*(R[1][a]*(1-fr)+R[1][b]*fr)}out[0][n]=o0;if(out[1])out[1][n]=o1;w=(w+1)%N;ph+=dph;ph-=Math.floor(ph)}this.w=w;this.ph=ph;return true}}registerProcessor('keylock',KL);";
+ const code=`class KL extends AudioWorkletProcessor{
+ static get parameterDescriptors(){return[{name:'rho',defaultValue:1,minValue:0.1,maxValue:6,automationRate:'k-rate'}]}
+ constructor(){super();const sr=sampleRate;this.W=Math.round(sr*0.03)&~1;this.H=this.W/2;this.D=Math.round(sr*0.004);this.dly=Math.ceil(1.5*this.W)+this.D+8;
+  this.N=1;while(this.N<8*this.W)this.N<<=1;this.M=1;while(this.M<2*this.W+8)this.M<<=1;
+  this.R=[new Float32Array(this.N),new Float32Array(this.N)];this.O=[new Float32Array(this.M),new Float32Array(this.M)];
+  this.mono=new Float32Array(this.N);this.hann=new Float32Array(this.W);for(let i=0;i<this.W;i++)this.hann[i]=0.5-0.5*Math.cos(2*Math.PI*i/this.W);
+  this.prev=new Float32Array(this.H);this.have=false;this.oc=0;this.fi=new Float32Array(this.H);this.iu=new Int32Array(this.H)}
+ grain(rho){const W=this.W,H=this.H,D=this.D,mk=this.N-1,Mk=this.M-1,R0=this.R[0],R1=this.R[1],mo=this.mono,nom=this.oc-this.dly;
+  for(let i=0;i<H;i++){const u=i*rho;const f=Math.floor(u);this.iu[i]=f;this.fi[i]=u-f}
+  let best=0;
+  if(this.have){let bs=-1e30;const pv=this.prev,iu=this.iu,fi=this.fi;
+   for(let d=-D;d<=D;d+=3){let c=0,e=1e-9;const b=nom+d;for(let i=0;i<H;i+=2){const k=(b+iu[i])&mk,v=mo[k]*(1-fi[i])+mo[(k+1)&mk]*fi[i];c+=pv[i]*v;e+=v*v}
+    const sc=c/Math.sqrt(e);if(sc>bs){bs=sc;best=d}}
+   const c0=best;for(let d=c0-2;d<=c0+2;d++){if(d<-D||d>D||d===c0)continue;let c=0,e=1e-9;const b=nom+d;for(let i=0;i<H;i+=2){const k=(b+iu[i])&mk,v=mo[k]*(1-fi[i])+mo[(k+1)&mk]*fi[i];c+=pv[i]*v;e+=v*v}const sc=c/Math.sqrt(e);if(sc>bs){bs=sc;best=d}}}
+  const base=nom+best,hn=this.hann,O0=this.O[0],O1=this.O[1];
+  for(let j=0;j<W;j++){const u=j*rho,f=Math.floor(u),fr=u-f,k=(base+f)&mk,k2=(k+1)&mk,l=R0[k]*(1-fr)+R0[k2]*fr,r=R1[k]*(1-fr)+R1[k2]*fr,w=hn[j],o=(this.oc+j)&Mk;O0[o]+=l*w;O1[o]+=r*w;if(j>=H)this.prev[j-H]=(l+r)*0.5}
+  this.have=true}
+ process(inputs,outputs,params){const out=outputs[0],inp=inputs[0],len=out[0].length;let rho=params.rho[0];rho=rho<0.4?0.4:rho>1.5?1.5:rho;
+  const a0=inp&&inp[0],a1=inp&&(inp[1]||inp[0]),mk=this.N-1,Mk=this.M-1,H=this.H;
+  for(let n=0;n<len;n++){if(this.oc%H===0)this.grain(rho);
+   const k=this.oc&mk,l=a0?a0[n]:0,r=a1?a1[n]:0;this.R[0][k]=l;this.R[1][k]=r;this.mono[k]=(l+r)*0.5;
+   const o=this.oc&Mk;out[0][n]=this.O[0][o];if(out[1])out[1][n]=this.O[1][o];this.O[0][o]=0;this.O[1][o]=0;this.oc++}
+  return true}}
+registerProcessor('keylock',KL);`;
  await AC.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'application/javascript'})));
  KLOK=true;decks.forEach(d=>{d.attachKL();if(d.klOn)d.setKey(true)});
 }catch(e){}})();
